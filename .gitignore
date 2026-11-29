@@ -1,0 +1,13 @@
+# Your API key. Never upload this.
+.env
+
+# Your real profile and everything generated about you stays on your computer.
+profiles/my_profile.md
+applications/
+output/
+
+# Python clutter
+__pycache__/
+*.pyc
+.venv/
+venv/
