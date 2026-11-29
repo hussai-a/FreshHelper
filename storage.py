@@ -10,10 +10,9 @@ One application looks like this:
   "deadline": "2027-01-26",
   "fit": "Strong fit",
   "fit_reason": "Open to first-years; no prior research required.",
-  "angle": "Building HeatHaven: learning by testing and measuring",
-  "tasks": [
-    {"title": "Update resume", "date": "2027-01-10", "done": false}
-  ]
+  "status": "approved",
+  "angle": null,
+  "tasks": []
 }
 
 In Python, that shape is a dict (like a Java HashMap), and the list of
@@ -21,9 +20,16 @@ tasks is a list (like an ArrayList).
 """
 
 import json
+import re
 from pathlib import Path
 
 DATA_DIR = Path("applications")
+
+
+def make_id(name):
+    """Turn a program name into a safe file name.
+    'NIST SURF (Boulder)' becomes 'nist-surf-boulder'."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "program"
 
 
 def save_application(app):

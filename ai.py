@@ -3,16 +3,89 @@ Every call to Claude lives in this file, so the rest of the program never
 talks to the AI directly. That makes the AI part easy to find, test, and
 swap out.
 
+The instructions Claude follows live in the prompts/ folder as plain
+English, so you can change how the tool behaves without touching code.
+
 Rule for every function here: only use facts from the profile. Anything
 the profile doesn't say becomes a [FILL IN] blank, never a guess.
 """
 
+import datetime
+import json
+import os
+import re
+from pathlib import Path
 
-def summarize_programs(list_text, profile_text):
-    """Stage 1. Read the user's list and return one summary per program:
-    name, deadline, requirements, and a fit label
-    (Strong fit / Reach / Not eligible yet) with a one-line reason."""
-    raise NotImplementedError("Stage 1: next thing we build")
+import anthropic
+from dotenv import load_dotenv
+
+load_dotenv()  # reads your key from the .env file into the environment
+
+PROMPTS_DIR = Path(__file__).parent / "prompts"
+MODEL = os.environ.get("FRESHHELPER_MODEL", "claude-sonnet-5-5")
+
+# Web search lets Claude look up each program's official page.
+# max_uses caps how many searches it can run per program (and the cost).
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search",
+                   "max_uses": 5}
+
+
+def _fill_prompt(name, **values):
+    """Load prompts/<name>.md and replace each {placeholder} with a value."""
+    text = (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
+    for key, value in values.items():
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+def _ask(prompt, use_search, client=None):
+    """Send one prompt to Claude and return all of its text, joined.
+
+    With web search on, Claude may pause partway through a long search.
+    When that happens (stop_reason "pause_turn"), we send its work back
+    so it can keep going.
+    """
+    client = client or anthropic.Anthropic()
+    tools = [WEB_SEARCH_TOOL] if use_search else []
+    messages = [{"role": "user", "content": prompt}]
+
+    for _ in range(5):  # at most 5 rounds, so it can never loop forever
+        response = client.messages.create(
+            model=MODEL, max_tokens=4000, messages=messages, tools=tools)
+        if response.stop_reason != "pause_turn":
+            break
+        messages.append({"role": "assistant", "content": response.content})
+
+    return "\n".join(block.text for block in response.content
+                     if block.type == "text")
+
+
+def _extract_json(text):
+    """Pull the JSON object out of Claude's reply.
+
+    We asked for a ```json block. If it's missing, fall back to the text
+    between the first "{" and the last "}".
+    """
+    match = re.search(r"```json\s*(.*?)```", text, re.DOTALL)
+    raw = match.group(1) if match else text[text.find("{"):text.rfind("}") + 1]
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError("Claude's reply wasn't valid JSON:\n" + text[:500])
+
+
+def summarize_program(program_line, profile_text, use_search=True,
+                      client=None):
+    """Stage 1. Look up one program and return a summary dict with its
+    deadline, requirements, written questions, and a fit label
+    (Strong fit / Reach / Not eligible yet / Unknown)."""
+    prompt = _fill_prompt(
+        "summarize",
+        today=datetime.date.today().isoformat(),
+        program_line=program_line,
+        profile=profile_text,
+    )
+    return _extract_json(_ask(prompt, use_search, client))
 
 
 def propose_angles(program, profile_text):
