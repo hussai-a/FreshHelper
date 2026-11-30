@@ -91,10 +91,72 @@ def parse_busy(text):
             for n in range((end - start).days + 1)}
 
 
-def build_timeline(tasks, deadline, start_date, busy_days=None,
+MAX_AI_STEPS = 15
+FIRST_STEP = "Confirm the deadline and requirements on the official page"
+
+
+def steps_from_ai(app, steps):
+    """Check the AI's steps and wrap them with the steps code always adds.
+
+    Code, not AI, guarantees the first and last steps (confirm the facts,
+    read it over, submit), so they can never be forgotten. Steps marked
+    start_soon (they wait on other people) move to the front.
+    Returns a list of {"title", "how", "start_soon"} dicts.
+    Raises ValueError if the AI's answer isn't usable."""
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_AI_STEPS:
+        raise ValueError(f"expected 1 to {MAX_AI_STEPS} steps")
+    cleaned = []
+    for step in steps:
+        title = str((step or {}).get("title") or "").strip()
+        if not title:
+            raise ValueError("a step had no title")
+        cleaned.append({"title": title,
+                        "how": str(step.get("how") or "").strip(),
+                        "start_soon": bool(step.get("start_soon"))})
+
+    soon = [s for s in cleaned if s["start_soon"]]
+    later = [s for s in cleaned if not s["start_soon"]]
+    name = app.get("name") or "this program"
+    return ([{"title": FIRST_STEP, "how": app.get("official_url") or "",
+              "start_soon": True}]
+            + soon + later
+            + [{"title": "Read everything one last time", "how": "",
+                "start_soon": False},
+               {"title": f"Submit {name}", "how": app.get("official_url")
+                or "", "start_soon": False}])
+
+
+def steps_from_template(app):
+    """The simple, no-AI version: make_tasks titles as step dicts."""
+    return [{"title": title, "how": "",
+             "start_soon": title == FIRST_STEP or title.startswith("Ask for:")}
+            for title in make_tasks(app)]
+
+
+def schedule_steps(steps, deadline, start_date, busy_days=None,
                    buffer_days=DEFAULT_BUFFER_DAYS, per_day=DEFAULT_PER_DAY):
+    """Give each step a date. Steps at the front marked start_soon get the
+    earliest free days; the rest are spread out as usual.
+    Returns {"date", "title", "how", "done"} dicts."""
+    front = 0
+    while front < len(steps) and steps[front].get("start_soon"):
+        front += 1
+    timeline = build_timeline([s["title"] for s in steps], deadline,
+                              start_date, busy_days, buffer_days, per_day,
+                              front=front)
+    for task, step in zip(timeline, steps):
+        task["how"] = step.get("how") or ""
+    return timeline
+
+
+def build_timeline(tasks, deadline, start_date, busy_days=None,
+                   buffer_days=DEFAULT_BUFFER_DAYS, per_day=DEFAULT_PER_DAY,
+                   front=0):
     """Return a list of {"date", "title", "done"} dicts, one per task,
     in the same order as `tasks`.
+
+    The first `front` tasks take the earliest free slots, back to back
+    (for things that wait on other people). The rest are spread evenly.
 
     Raises NotEnoughTime if the tasks can't fit, instead of cramming."""
     busy_days = busy_days or set()
@@ -121,12 +183,18 @@ def build_timeline(tasks, deadline, start_date, busy_days=None,
             f"between {start_date} and {finish_by}. Free up some busy days, "
             f"allow more tasks per day (--per-day), or skip this one.")
 
-    # Spread the tasks evenly over the slots, working back from the end so
-    # the last task always lands on the last free day. Example: 3 tasks and
-    # 9 slots puts them in slots 2, 5, and 8 (counting from 0).
+    # The front tasks go in the first slots, one after another.
     timeline = []
-    for i, title in enumerate(tasks):
-        slot = (i + 1) * len(slots) // len(tasks) - 1
-        timeline.append({"date": slots[slot].isoformat(), "title": title,
+    for i, title in enumerate(tasks[:front]):
+        timeline.append({"date": slots[i].isoformat(), "title": title,
                          "done": False})
+
+    # Spread the rest evenly over the slots that are left, working back
+    # from the end so the last task always lands on the last free day.
+    # Example: 3 tasks and 9 slots puts them in slots 2, 5, and 8.
+    rest, rest_slots = tasks[front:], slots[front:]
+    for i, title in enumerate(rest):
+        slot = (i + 1) * len(rest_slots) // len(rest) - 1
+        timeline.append({"date": rest_slots[slot].isoformat(),
+                         "title": title, "done": False})
     return timeline

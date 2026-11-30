@@ -63,7 +63,11 @@ python main.py export             # Stage 4: write your timeline to a calendar f
 python main.py status             # what's due today, what's next, what's overdue
 ```
 
+`plan` first asks Claude to break each application into concrete steps, each with a short "how" (for example, "Email your top 3 mentors with one question each", sent before winter break). Steps that wait on other people go first. Then plain code picks every date. Claude never chooses a date, and code always adds the first step (confirm the deadline) and the last two (read it over, submit).
+
 `plan` options:
+
+- `--simple` skips the AI breakdown and uses a basic template (free, works offline). If the AI call fails, `plan` falls back to this on its own.
 
 - `--busy 2026-12-07:2026-12-12` keeps those days free (finals, travel). Use it more than once for more ranges, or give one day like `--busy 2026-12-20`.
 - `--buffer 3` finishes this many days before the real deadline (default 3).

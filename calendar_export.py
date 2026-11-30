@@ -69,6 +69,7 @@ def build_ics(applications):
         for number, task in enumerate(app["tasks"], start=1):
             lines += _event(f"{app['id']}-{number}", task["date"],
                             f"{task['title']} ({name})",
+                            f"{task.get('how') or ''}\n\n"
                             f"FreshHelper task {number} of "
                             f"{len(app['tasks'])}. {link}".strip(), stamp)
         if app.get("deadline"):

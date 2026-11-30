@@ -131,6 +131,32 @@ def propose_angles(program, profile_text, client=None):
     return result
 
 
+# The parts of a saved application that the breakdown needs.
+PROGRAM_FIELDS_FOR_BREAKDOWN = PROGRAM_FIELDS_FOR_ANGLES + [
+    "deadline", "deadline_note", "official_url", "angle", "heads_up"]
+
+
+def break_down(program, profile_text, finish_by, client=None):
+    """Stage 4 (AI half). Split an application into small, concrete steps
+    (read the project list, email a mentor, draft essay 1, ...), each with
+    a short "how". The scheduler decides the dates, not the AI.
+
+    Returns a list of {"title", "how", "start_soon"} dicts."""
+    details = {key: program.get(key) for key in PROGRAM_FIELDS_FOR_BREAKDOWN}
+    prompt = _fill_prompt(
+        "breakdown",
+        today=datetime.date.today().isoformat(),
+        finish_by=finish_by.isoformat(),
+        program=json.dumps(details, indent=2),
+        profile=profile_text,
+    )
+    steps = _extract_json(_ask(prompt, use_search=False,
+                               client=client)).get("steps")
+    if not steps:
+        raise ValueError("Claude didn't propose any steps.")
+    return steps
+
+
 def write_drafts(program, angle, profile_text):
     """Stage 5. Fill-in-the-blank drafts in the user's voice."""
     raise NotImplementedError
