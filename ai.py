@@ -88,10 +88,31 @@ def summarize_program(program_line, profile_text, use_search=True,
     return _extract_json(_ask(prompt, use_search, client))
 
 
-def propose_angles(program, profile_text):
+# The parts of a saved application that Stage 3 needs. We leave out
+# things like the status and tasks, which don't help Claude pick a story.
+PROGRAM_FIELDS_FOR_ANGLES = ["name", "organization", "what_it_is",
+                             "eligibility", "requirements",
+                             "written_questions", "fit", "fit_reason",
+                             "ai_policy", "notes"]
+
+
+def propose_angles(program, profile_text, client=None):
     """Stage 3. Suggest 2 or 3 angles for the written questions, each
-    drawn from real experiences in the profile."""
-    raise NotImplementedError
+    drawn from real experiences in the profile.
+
+    Returns a dict like {"question_note": "...", "angles": [...]}.
+    No web search here: everything Claude needs is already in the saved
+    summary and the profile, so this call is fast and cheap."""
+    details = {key: program.get(key) for key in PROGRAM_FIELDS_FOR_ANGLES}
+    prompt = _fill_prompt(
+        "angles",
+        program=json.dumps(details, indent=2),
+        profile=profile_text,
+    )
+    result = _extract_json(_ask(prompt, use_search=False, client=client))
+    if not result.get("angles"):
+        raise ValueError("Claude didn't propose any angles.")
+    return result
 
 
 def break_down(program):

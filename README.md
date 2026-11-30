@@ -55,7 +55,8 @@ your list of programs
 ## Usage
 
 ```
-python main.py add my_list.txt    # summarize, approve, choose angles, plan, draft
+python main.py add my_list.txt    # Stages 1 and 2: summarize and approve
+python main.py angles             # Stage 3: choose what to write about
 python main.py status             # what's due today, what's next, what's overdue
 python main.py export             # write your timeline to a calendar file
 ```
@@ -69,11 +70,15 @@ python main.py export             # write your timeline to a calendar file
 | `scheduler.py` | Builds the day-by-day timeline from a deadline and a task list. |
 | `storage.py` | Saves and loads applications as JSON files. |
 | `calendar_export.py` | Turns a timeline into a `.ics` file for Google Calendar. |
+| `prompts/` | The plain-English instructions Claude follows at each stage. |
 | `profiles/` | Who you are. The sample is public; your real one stays local. |
+| `tests/` | Offline tests with a fake Claude. Run `python -m unittest`. |
 
 ## Status
 
-Work in progress. The project skeleton is in place; stages are being built one at a time.
+Work in progress. Stages 1 to 3 (summarize, approve, choose an angle) work. Stages 4 and 5 (plan, draft) are next.
+
+Stage 3 reads your profile fresh every run, so after you edit it, run `python main.py angles --redo` to get new suggestions. Every profile line an angle cites is checked by code against your profile, and anything that doesn't match word for word is flagged for you to check.
 
 ## Limitations
 
