@@ -15,6 +15,8 @@ import datetime
 import re
 from pathlib import Path
 
+import calendar_export
+import scheduler
 import storage
 
 DEFAULT_PROFILE = "profiles/my_profile.md"
@@ -257,17 +259,128 @@ def cmd_status(args):
         return
     for app in sorted(applications, key=lambda a: a.get("deadline") or "9999"):
         deadline = parse_date(app.get("deadline"))
-        days = f"{(deadline - datetime.date.today()).days} days left" \
-            if deadline else "no deadline"
+        target = parse_date(app.get("target_date"))
+        if deadline:
+            days = f"{(deadline - datetime.date.today()).days} days left"
+        elif target:
+            days = f"no official deadline, your target is {target}"
+        else:
+            days = "no deadline"
         print(f"- {app['name']}: {app.get('deadline')} ({days}), "
               f"{app.get('fit')}, {app.get('status')}")
         if app.get("angle"):
             print(f"    angle: {app['angle'].get('title')}")
 
+    # The daily brief: what's due today, what's late, and what's next.
+    today = datetime.date.today().isoformat()
+    tasks = sorted((task["date"], task["title"], app["name"])
+                   for app in applications for task in app.get("tasks") or []
+                   if not task.get("done"))
+    overdue = [t for t in tasks if t[0] < today]
+    due_today = [t for t in tasks if t[0] == today]
+    upcoming = [t for t in tasks if t[0] > today][:3]
+    for heading, group in [("Overdue", overdue), ("Today", due_today),
+                           ("Next up", upcoming)]:
+        if group:
+            print(f"\n{heading}:")
+            for date, title, name in group:
+                print(f"  {date}  {title} ({name})")
+
+
+def ask_target_date(app):
+    """Human decision for a program with no confirmed deadline (CURIS
+    summer, for example). We never guess a deadline. Instead the user can
+    set their own target date, which is saved separately so it's never
+    mistaken for the official one. Returns a date, or None to skip."""
+    print(f"\n{app.get('name')} has no confirmed deadline.")
+    while True:
+        text = input("Pick your own target date (YYYY-MM-DD), "
+                     "or press Enter to skip for now: ").strip()
+        if not text:
+            return None
+        target = parse_date(text)
+        if target and target > datetime.date.today():
+            return target
+        print("Use a future date in the format 2027-01-26.")
+
+
+def cmd_plan(args):
+    """Stage 4: break each program into small tasks and give each task
+    a date, working back from the deadline. Plain code, no AI.
+
+    By default this only plans programs that don't have a timeline yet.
+    Use --redo to plan all of them again (for example, after adding
+    busy days)."""
+    busy = set()
+    for text in args.busy or []:
+        try:
+            busy |= scheduler.parse_busy(text)
+        except ValueError as error:
+            print(f"Couldn't read busy day '{text}': {error}")
+            return
+
+    today = datetime.date.today()
+    applications = storage.load_all()
+    if args.only:
+        applications = [a for a in applications
+                        if args.only.lower() in (a.get("name") or "").lower()]
+    todo = [a for a in applications if a.get("status") != "rejected"
+            and (args.redo or not a.get("tasks"))]
+    if not todo:
+        print("Nothing to plan: every program already has a timeline. "
+              "Use --redo to plan again.")
+        return
+
+    planned = 0
+    for app in todo:
+        deadline = parse_date(app.get("deadline"))
+        if deadline is None:
+            deadline = parse_date(app.get("target_date"))
+            if deadline is None or args.redo:
+                deadline = ask_target_date(app)
+            if deadline is None:
+                print("Skipped. Run `python main.py plan` again once you "
+                      "know the date.")
+                continue
+            app["target_date"] = deadline.isoformat()
+        if deadline <= today:
+            print(f"\n{app.get('name')}: the deadline {deadline} has passed "
+                  "or is today, so there's nothing to plan. Skipped.")
+            continue
+
+        tasks = scheduler.make_tasks(app)
+        try:
+            app["tasks"] = scheduler.build_timeline(
+                tasks, deadline, today, busy_days=busy,
+                buffer_days=args.buffer, per_day=args.per_day)
+        except scheduler.NotEnoughTime as error:
+            print(f"\n{app.get('name')}: not enough time. {error}")
+            continue
+
+        storage.save_application(app)
+        planned += 1
+        label = "target date" if app.get("target_date") and \
+            not app.get("deadline") else "deadline"
+        print(f"\n{app.get('name')} ({label} {deadline}):")
+        for task in app["tasks"]:
+            print(f"  {task['date']}  {task['title']}")
+
+    print(f"\nDone. Planned {planned} of {len(todo)}.")
+    if planned:
+        print("Next: python main.py export   (put it on your calendar)")
+
 
 def cmd_export(args):
     """Write every timeline to a calendar file you can import."""
-    print("export: not built yet.")
+    applications = [a for a in storage.load_all() if a.get("tasks")]
+    if not applications:
+        print("No timelines yet. Run: python main.py plan")
+        return
+    path, count = calendar_export.export_ics(applications, args.output)
+    print(f"Wrote {count} tasks from {len(applications)} program(s) "
+          f"to {path}")
+    print("To add it to Google Calendar: Settings > Import & export > "
+          "Import, then pick this file.")
 
 
 def main():
@@ -298,7 +411,30 @@ def main():
     status = commands.add_parser("status", help="what's saved and what's due")
     status.set_defaults(func=cmd_status)
 
+    plan = commands.add_parser(
+        "plan", help="break each program into dated daily tasks")
+    plan.add_argument("--busy", action="append", metavar="DATE[:DATE]",
+                      help="a day or range to keep free, like 2026-12-08 or "
+                           "2026-12-08:2026-12-12 (use it more than once "
+                           "for more)")
+    plan.add_argument("--buffer", type=int,
+                      default=scheduler.DEFAULT_BUFFER_DAYS,
+                      help="finish this many days early (default: "
+                           f"{scheduler.DEFAULT_BUFFER_DAYS})")
+    plan.add_argument("--per-day", type=int,
+                      default=scheduler.DEFAULT_PER_DAY,
+                      help="most tasks per program per day (default: "
+                           f"{scheduler.DEFAULT_PER_DAY})")
+    plan.add_argument("--redo", action="store_true",
+                      help="plan again, even for programs that have one")
+    plan.add_argument("--only", metavar="NAME",
+                      help="only programs whose name contains NAME")
+    plan.set_defaults(func=cmd_plan)
+
     export = commands.add_parser("export", help="export timelines to .ics")
+    export.add_argument("--output", default="output/freshhelper.ics",
+                        help="where to write the file "
+                             "(default: output/freshhelper.ics)")
     export.set_defaults(func=cmd_export)
 
     args = parser.parse_args()

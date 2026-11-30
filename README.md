@@ -57,9 +57,21 @@ your list of programs
 ```
 python main.py add my_list.txt    # Stages 1 and 2: summarize and approve
 python main.py angles             # Stage 3: choose what to write about
+python main.py plan               # Stage 4: dated daily tasks for each program
+python main.py export             # Stage 4: write your timeline to a calendar file
 python main.py status             # what's due today, what's next, what's overdue
-python main.py export             # write your timeline to a calendar file
 ```
+
+`plan` options:
+
+- `--busy 2026-12-07:2026-12-12` keeps those days free (finals, travel). Use it more than once for more ranges, or give one day like `--busy 2026-12-20`.
+- `--buffer 3` finishes this many days before the real deadline (default 3).
+- `--per-day 1` is the most tasks per program on one day (default 1). If the tasks don't fit, the tool tells you instead of cramming them, and raising this is one way to make them fit.
+- `--redo` plans again (for example after adding busy days). `--only NAME` plans just one program.
+
+If a program has no confirmed deadline, `plan` never guesses one. It asks you for your own target date (or Enter to skip), saves it as `target_date`, and keeps it separate from the official deadline, so the calendar never shows it as a "DEADLINE".
+
+To get it into Google Calendar: Settings, then Import & export, then Import, and pick `output/freshhelper.ics`. Importing again after a new `plan` updates the same events instead of making copies.
 
 ## Project structure
 
@@ -76,7 +88,9 @@ python main.py export             # write your timeline to a calendar file
 
 ## Status
 
-Work in progress. Stages 1 to 3 (summarize, approve, choose an angle) work. Stages 4 and 5 (plan, draft) are next.
+Work in progress. Stages 1 to 4 (summarize, approve, choose an angle, plan) work. Stage 5 (draft) is next.
+
+Stage 4 is plain Python, no AI. The task list comes from what Stage 1 saved: confirm the details, ask for letters first (they take other people's time), prepare each other requirement, then outline, draft, and revise each written question, then a final read and submit.
 
 Stage 3 reads your profile fresh every run, so after you edit it, run `python main.py angles --redo` to get new suggestions. Every profile line an angle cites is checked by code against your profile, and anything that doesn't match word for word is flagged for you to check.
 
