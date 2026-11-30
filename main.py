@@ -408,6 +408,13 @@ def cmd_plan(args):
         except ValueError as error:
             print(f"Couldn't read busy day '{text}': {error}")
             return
+    skip_weekdays = set()
+    if args.skip_weekdays:
+        try:
+            skip_weekdays = scheduler.parse_weekdays(args.skip_weekdays)
+        except ValueError as error:
+            print(f"Couldn't read --skip-weekdays: {error}")
+            return
 
     today = datetime.date.today()
     profile = ""
@@ -423,6 +430,21 @@ def cmd_plan(args):
         print("Nothing to plan: every program already has a timeline. "
               "Use --redo to plan again.")
         return
+
+    # Earliest deadline first, so the most urgent program gets first pick
+    # of the days when there's a cap on tasks per day across programs.
+    todo.sort(key=lambda a: a.get("deadline") or a.get("target_date")
+              or "9999")
+
+    # Count tasks already on each day from programs we aren't replanning.
+    day_load = {}
+    for other in storage.load_all():
+        if any(other.get("id") == a.get("id") for a in todo):
+            continue
+        for task in other.get("tasks") or []:
+            day = parse_date(task.get("date"))
+            if day:
+                day_load[day] = day_load.get(day, 0) + 1
 
     planned = 0
     for app in todo:
@@ -444,14 +466,24 @@ def cmd_plan(args):
         if not args.simple:
             print(f"\nBreaking down {app.get('name')} ...")
         steps = make_steps(app, profile, deadline, args.buffer, args.simple)
+        blocked = busy | scheduler.weekday_dates(skip_weekdays, today,
+                                                 deadline)
+
+        def room(day):
+            return scheduler.room_on(day, day_load, args.per_day,
+                                     args.weekend_per_day, args.max_per_day)
+
         try:
             app["tasks"] = scheduler.schedule_steps(
-                steps, deadline, today, busy_days=busy,
-                buffer_days=args.buffer, per_day=args.per_day)
+                steps, deadline, today, busy_days=blocked,
+                buffer_days=args.buffer, per_day=args.per_day, room=room)
         except scheduler.NotEnoughTime as error:
             print(f"\n{app.get('name')}: not enough time. {error}")
             continue
 
+        for task in app["tasks"]:
+            day = parse_date(task["date"])
+            day_load[day] = day_load.get(day, 0) + 1
         storage.save_application(app)
         planned += 1
         label = "target date" if app.get("target_date") and \
@@ -531,6 +563,16 @@ def main():
                       default=scheduler.DEFAULT_PER_DAY,
                       help="most tasks per program per day (default: "
                            f"{scheduler.DEFAULT_PER_DAY})")
+    plan.add_argument("--skip-weekdays", metavar="DAYS",
+                      help="never plan on these weekdays, like tue,thu "
+                           "(your heaviest class days)")
+    plan.add_argument("--max-per-day", type=int, metavar="N",
+                      help="most tasks on one day across ALL programs "
+                           "(for example 1). Off by default")
+    plan.add_argument("--weekend-per-day", type=int, metavar="N",
+                      help="most tasks on a Saturday or Sunday, so weekends "
+                           "can be heavier (with --max-per-day, this is the "
+                           "weekend total across all programs)")
     plan.add_argument("--redo", action="store_true",
                       help="plan again, even for programs that have one")
     plan.add_argument("--simple", action="store_true",
