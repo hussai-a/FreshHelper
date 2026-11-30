@@ -161,7 +161,7 @@ class PlanCommandTest(unittest.TestCase):
 
     def run_plan(self, app, answers=()):
         args = SimpleNamespace(busy=None, buffer=3, per_day=1, redo=False,
-                               only=None)
+                               only=None, simple=True, profile=None)
         with tempfile.TemporaryDirectory() as folder:
             with mock.patch.object(storage, "DATA_DIR", Path(folder)), \
                     mock.patch("builtins.input", side_effect=list(answers)), \

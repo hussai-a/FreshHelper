@@ -377,9 +377,26 @@ def ask_target_date(app):
         print("Use a future date in the format 2027-01-26.")
 
 
+def make_steps(app, profile, deadline, buffer_days, simple):
+    """Stage 4, part 1: what the steps are. Claude breaks the application
+    into concrete steps (judgment). If that fails, or you pass --simple,
+    a plain code template is used instead, so planning never breaks."""
+    if simple:
+        return scheduler.steps_from_template(app)
+    import ai
+    finish_by = deadline - datetime.timedelta(days=buffer_days)
+    try:
+        return scheduler.steps_from_ai(
+            app, ai.break_down(app, profile, finish_by))
+    except Exception as error:
+        print(f"Couldn't get AI steps ({error}). Using the simple template.")
+        return scheduler.steps_from_template(app)
+
+
 def cmd_plan(args):
-    """Stage 4: break each program into small tasks and give each task
-    a date, working back from the deadline. Plain code, no AI.
+    """Stage 4: break each program into small, concrete steps (Claude),
+    then give each step a date, working back from the deadline (plain
+    code). Claude never picks a date.
 
     By default this only plans programs that don't have a timeline yet.
     Use --redo to plan all of them again (for example, after adding
@@ -393,6 +410,9 @@ def cmd_plan(args):
             return
 
     today = datetime.date.today()
+    profile = ""
+    if not args.simple:
+        profile = Path(args.profile).read_text(encoding="utf-8")
     applications = storage.load_all()
     if args.only:
         applications = [a for a in applications
@@ -421,10 +441,12 @@ def cmd_plan(args):
                   "or is today, so there's nothing to plan. Skipped.")
             continue
 
-        tasks = scheduler.make_tasks(app)
+        if not args.simple:
+            print(f"\nBreaking down {app.get('name')} ...")
+        steps = make_steps(app, profile, deadline, args.buffer, args.simple)
         try:
-            app["tasks"] = scheduler.build_timeline(
-                tasks, deadline, today, busy_days=busy,
+            app["tasks"] = scheduler.schedule_steps(
+                steps, deadline, today, busy_days=busy,
                 buffer_days=args.buffer, per_day=args.per_day)
         except scheduler.NotEnoughTime as error:
             print(f"\n{app.get('name')}: not enough time. {error}")
@@ -437,6 +459,8 @@ def cmd_plan(args):
         print(f"\n{app.get('name')} ({label} {deadline}):")
         for task in app["tasks"]:
             print(f"  {task['date']}  {task['title']}")
+            if task.get("how"):
+                print(f"              how: {task['how']}")
 
     print(f"\nDone. Planned {planned} of {len(todo)}.")
     if planned:
@@ -509,6 +533,11 @@ def main():
                            f"{scheduler.DEFAULT_PER_DAY})")
     plan.add_argument("--redo", action="store_true",
                       help="plan again, even for programs that have one")
+    plan.add_argument("--simple", action="store_true",
+                      help="skip the AI breakdown and use the basic task "
+                           "template (free, works offline)")
+    plan.add_argument("--profile", default=DEFAULT_PROFILE,
+                      help=f"your profile file (default: {DEFAULT_PROFILE})")
     plan.add_argument("--only", metavar="NAME",
                       help="only programs whose name contains NAME")
     plan.set_defaults(func=cmd_plan)
