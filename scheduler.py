@@ -1,16 +1,132 @@
 """
-Builds the day-by-day timeline. This part is plain Python on purpose:
-dates have to be exactly right, so no AI is involved here.
+Stage 4: builds the day-by-day timeline. This part is plain Python on
+purpose: dates have to be exactly right, so no AI is involved here.
 
-The plan for the algorithm:
-1. Start from the deadline and work backward.
-2. Leave a buffer: aim to finish a few days before the real deadline.
-3. Spread tasks out so no single day gets overloaded.
-4. Skip days the user marks as busy (midterm weeks, travel).
-5. If there isn't enough time, say so clearly instead of cramming.
+There are two steps:
+
+1. make_tasks(app) turns a saved application into a list of small tasks
+   (confirm the details, ask for letters, outline, draft, revise, submit).
+   It only uses what Stage 1 already saved, so it's fast, free, and
+   gives the same answer every time.
+
+2. build_timeline(tasks, deadline, start_date) gives each task a date:
+   - Start from the deadline and work backward.
+   - Leave a buffer: aim to finish a few days before the real deadline.
+   - Spread tasks out so no single day gets overloaded.
+   - Skip days the user marks as busy (midterm weeks, travel).
+   - If there isn't enough time, say so clearly instead of cramming.
 """
 
+import datetime
 
-def build_timeline(tasks, deadline, start_date, busy_days=None):
-    """Return the tasks with a date assigned to each one."""
-    raise NotImplementedError("Stage 4: the scheduling algorithm")
+DEFAULT_BUFFER_DAYS = 3   # finish this many days before the real deadline
+DEFAULT_PER_DAY = 1       # most tasks for one program on one day
+
+
+class NotEnoughTime(Exception):
+    """Raised when the tasks don't fit before the deadline.
+    Like a custom exception class in Java (class X extends Exception)."""
+
+
+# Words that tell us a requirement is something you ask another person for,
+# so it goes first (letters take other people's time).
+ASK_SOMEONE_WORDS = ("recommendation", "reference", "letter", "recommender")
+
+# Words that tell us a requirement is writing. If the program listed its
+# written questions, those already cover this, so we don't double count.
+WRITING_WORDS = ("essay", "statement", "short answer", "question", "prompt",
+                 "response")
+
+
+def _has_any(text, words):
+    text = text.lower()
+    return any(word in text for word in words)
+
+
+def make_tasks(app):
+    """Turn one saved application into an ordered list of task titles.
+
+    Order matters: the scheduler keeps this order, so things that take
+    other people's time (letters) come first and submitting comes last."""
+    name = app.get("name") or "this program"
+    requirements = [str(r) for r in app.get("requirements") or []]
+    questions = [str(q) for q in app.get("written_questions") or []]
+
+    # If Stage 1 found no written questions but the requirements mention
+    # an essay or statement, treat those requirements as the questions.
+    if not questions:
+        questions = [r for r in requirements if _has_any(r, WRITING_WORDS)]
+    other = [r for r in requirements if not _has_any(r, WRITING_WORDS)]
+
+    tasks = ["Confirm the deadline and requirements on the official page"]
+    tasks += [f"Ask for: {r}" for r in other if _has_any(r, ASK_SOMEONE_WORDS)]
+    tasks += [f"Prepare: {r}" for r in other
+              if not _has_any(r, ASK_SOMEONE_WORDS)]
+
+    angle = (app.get("angle") or {}).get("title")
+    # Stage 1 found no prompts, but you chose an angle, so there will be
+    # writing. Plan for it under a general name until the real prompts post.
+    if not questions and angle:
+        questions = ["your written answers"]
+    for question in questions:
+        about = f" (angle: {angle})" if angle else ""
+        tasks.append(f"Outline your answer to: {question}{about}")
+        tasks.append(f"Write a full draft: {question}")
+        tasks.append(f"Revise and cut to the word limit: {question}")
+
+    tasks.append("Read everything one last time")
+    tasks.append(f"Submit {name}")
+    return tasks
+
+
+def parse_busy(text):
+    """Turn '2026-12-08' or '2026-12-08:2026-12-12' into a set of dates.
+    Raises ValueError if the dates aren't real."""
+    first, _, last = text.partition(":")
+    start = datetime.date.fromisoformat(first.strip())
+    end = datetime.date.fromisoformat(last.strip()) if last else start
+    if end < start:
+        raise ValueError(f"{text}: the end comes before the start")
+    return {start + datetime.timedelta(days=n)
+            for n in range((end - start).days + 1)}
+
+
+def build_timeline(tasks, deadline, start_date, busy_days=None,
+                   buffer_days=DEFAULT_BUFFER_DAYS, per_day=DEFAULT_PER_DAY):
+    """Return a list of {"date", "title", "done"} dicts, one per task,
+    in the same order as `tasks`.
+
+    Raises NotEnoughTime if the tasks can't fit, instead of cramming."""
+    busy_days = busy_days or set()
+    finish_by = deadline - datetime.timedelta(days=buffer_days)
+
+    # If the buffer doesn't fit, use as much of it as we can: finish the
+    # day before the deadline rather than refusing outright.
+    if finish_by < start_date:
+        finish_by = deadline - datetime.timedelta(days=1)
+
+    # Every day from start_date to finish_by that isn't busy.
+    free_days = []
+    day = start_date
+    while day <= finish_by:
+        if day not in busy_days:
+            free_days.append(day)
+        day += datetime.timedelta(days=1)
+
+    # A "slot" is one task's worth of room on one day.
+    slots = [d for d in free_days for _ in range(per_day)]
+    if len(tasks) > len(slots):
+        raise NotEnoughTime(
+            f"{len(tasks)} tasks but only {len(free_days)} free day(s) "
+            f"between {start_date} and {finish_by}. Free up some busy days, "
+            f"allow more tasks per day (--per-day), or skip this one.")
+
+    # Spread the tasks evenly over the slots, working back from the end so
+    # the last task always lands on the last free day. Example: 3 tasks and
+    # 9 slots puts them in slots 2, 5, and 8 (counting from 0).
+    timeline = []
+    for i, title in enumerate(tasks):
+        slot = (i + 1) * len(slots) // len(tasks) - 1
+        timeline.append({"date": slots[slot].isoformat(), "title": title,
+                         "done": False})
+    return timeline
