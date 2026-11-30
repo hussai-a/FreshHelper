@@ -39,16 +39,25 @@ class WeekdayTest(unittest.TestCase):
                                 D(2026, 12, 8), D(2026, 12, 10)})
 
 
-class FullDaysTest(unittest.TestCase):
+class RoomOnTest(unittest.TestCase):
+    MON, SAT = D(2026, 12, 7), D(2026, 12, 12)
 
-    def test_no_cap_means_no_full_days(self):
-        self.assertEqual(scheduler.full_days({D(2027, 1, 5): 9}, None, 1),
-                         set())
+    def test_defaults(self):
+        self.assertEqual(scheduler.room_on(self.MON, {}), 1)
+        self.assertEqual(scheduler.room_on(self.SAT, {}), 1)
 
-    def test_days_at_the_cap_are_full(self):
-        load = {D(2027, 1, 5): 1, D(2027, 1, 6): 0}
-        self.assertEqual(scheduler.full_days(load, 1, 1), {D(2027, 1, 5)})
-        self.assertEqual(scheduler.full_days(load, 2, 1), set())
+    def test_weekends_can_be_heavier(self):
+        self.assertEqual(scheduler.room_on(self.MON, {}, 1, 3), 1)
+        self.assertEqual(scheduler.room_on(self.SAT, {}, 1, 3), 3)
+
+    def test_cap_counts_other_programs(self):
+        self.assertEqual(scheduler.room_on(self.MON, {self.MON: 1}, 1, None,
+                                           1), 0)
+        self.assertEqual(scheduler.room_on(self.SAT, {self.SAT: 2}, 1, 3,
+                                           1), 1)
+
+    def test_no_cap_means_load_is_ignored(self):
+        self.assertEqual(scheduler.room_on(self.MON, {self.MON: 9}), 1)
 
 
 class PlanAroundClassesTest(unittest.TestCase):
@@ -56,7 +65,8 @@ class PlanAroundClassesTest(unittest.TestCase):
     def run_plan(self, apps, **options):
         args = SimpleNamespace(busy=None, buffer=3, per_day=1, redo=False,
                                only=None, simple=True, profile=None,
-                               skip_weekdays=None, max_per_day=None)
+                               skip_weekdays=None, max_per_day=None,
+                               weekend_per_day=None)
         for key, value in options.items():
             setattr(args, key, value)
         with tempfile.TemporaryDirectory() as folder:
@@ -86,6 +96,20 @@ class PlanAroundClassesTest(unittest.TestCase):
         self.assertEqual(len(saved), 3)
         self.assertTrue(all(app["tasks"] for app in saved))
         self.assertEqual(len(dates), len(set(dates)))  # never 2 on one day
+
+    def test_weekends_get_more_tasks(self):
+        apps = [dict(PROGRAM, id="a", name="A", deadline=self.future(40)),
+                dict(PROGRAM, id="b", name="B", deadline=self.future(45))]
+        saved = self.run_plan(apps, max_per_day=1, weekend_per_day=3)
+        count = {}
+        for app in saved:
+            for task in app["tasks"]:
+                day = D.fromisoformat(task["date"])
+                count[day] = count.get(day, 0) + 1
+        for day, n in count.items():
+            self.assertLessEqual(n, 3 if day.weekday() >= 5 else 1)
+        self.assertTrue(any(n > 1 for day, n in count.items()
+                            if day.weekday() >= 5))
 
     def test_without_a_cap_programs_can_share_days(self):
         apps = [dict(PROGRAM, id="a", name="A", deadline=self.future(40)),

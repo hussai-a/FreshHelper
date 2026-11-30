@@ -466,14 +466,17 @@ def cmd_plan(args):
         if not args.simple:
             print(f"\nBreaking down {app.get('name')} ...")
         steps = make_steps(app, profile, deadline, args.buffer, args.simple)
-        blocked = (busy
-                   | scheduler.weekday_dates(skip_weekdays, today, deadline)
-                   | scheduler.full_days(day_load, args.max_per_day,
-                                         args.per_day))
+        blocked = busy | scheduler.weekday_dates(skip_weekdays, today,
+                                                 deadline)
+
+        def room(day):
+            return scheduler.room_on(day, day_load, args.per_day,
+                                     args.weekend_per_day, args.max_per_day)
+
         try:
             app["tasks"] = scheduler.schedule_steps(
                 steps, deadline, today, busy_days=blocked,
-                buffer_days=args.buffer, per_day=args.per_day)
+                buffer_days=args.buffer, per_day=args.per_day, room=room)
         except scheduler.NotEnoughTime as error:
             print(f"\n{app.get('name')}: not enough time. {error}")
             continue
@@ -566,6 +569,10 @@ def main():
     plan.add_argument("--max-per-day", type=int, metavar="N",
                       help="most tasks on one day across ALL programs "
                            "(for example 1). Off by default")
+    plan.add_argument("--weekend-per-day", type=int, metavar="N",
+                      help="most tasks on a Saturday or Sunday, so weekends "
+                           "can be heavier (with --max-per-day, this is the "
+                           "weekend total across all programs)")
     plan.add_argument("--redo", action="store_true",
                       help="plan again, even for programs that have one")
     plan.add_argument("--simple", action="store_true",

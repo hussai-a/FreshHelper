@@ -117,7 +117,7 @@ class PlanCommandWithAiTest(unittest.TestCase):
             (folder / "p.md").write_text(SAMPLE_PROFILE, encoding="utf-8")
             args = SimpleNamespace(busy=None, buffer=3, per_day=1,
                                    redo=False, only=None, simple=False,
-                                   skip_weekdays=None, max_per_day=None,
+                                   skip_weekdays=None, max_per_day=None, weekend_per_day=None,
                                    profile=str(folder / "p.md"))
             with mock.patch.object(storage, "DATA_DIR", folder / "apps"), \
                     mock.patch.object(ai, "break_down", fake_break_down), \

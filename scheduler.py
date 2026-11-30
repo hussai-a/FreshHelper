@@ -114,14 +114,20 @@ def weekday_dates(weekdays, start, end):
             if (start + datetime.timedelta(days=n)).weekday() in weekdays}
 
 
-def full_days(day_load, max_per_day, per_day):
-    """Days that can't take this program's tasks without going over the
-    total cap across all programs. day_load counts tasks already planned
-    on each date (a dict of date -> count)."""
-    if not max_per_day:
-        return set()
-    return {day for day, count in day_load.items()
-            if count + per_day > max_per_day}
+def room_on(day, day_load, per_day=DEFAULT_PER_DAY, weekend_per_day=None,
+            max_per_day=None):
+    """How many of one program's tasks can go on this day.
+
+    Weekdays: per_day. Weekends (Saturday, Sunday): weekend_per_day if
+    given, so weekends can be heavier. If max_per_day is set, it caps the
+    total across ALL programs (day_load counts tasks already planned), and
+    on weekends weekend_per_day is the total cap instead."""
+    weekend = day.weekday() >= 5
+    room = weekend_per_day if weekend and weekend_per_day else per_day
+    if max_per_day:
+        cap = weekend_per_day if weekend and weekend_per_day else max_per_day
+        room = min(room, cap - day_load.get(day, 0))
+    return max(room, 0)
 
 
 MAX_AI_STEPS = 15
@@ -167,7 +173,8 @@ def steps_from_template(app):
 
 
 def schedule_steps(steps, deadline, start_date, busy_days=None,
-                   buffer_days=DEFAULT_BUFFER_DAYS, per_day=DEFAULT_PER_DAY):
+                   buffer_days=DEFAULT_BUFFER_DAYS, per_day=DEFAULT_PER_DAY,
+                   room=None):
     """Give each step a date. Steps at the front marked start_soon get the
     earliest free days; the rest are spread out as usual.
     Returns {"date", "title", "how", "done"} dicts."""
@@ -176,7 +183,7 @@ def schedule_steps(steps, deadline, start_date, busy_days=None,
         front += 1
     timeline = build_timeline([s["title"] for s in steps], deadline,
                               start_date, busy_days, buffer_days, per_day,
-                              front=front)
+                              front=front, room=room)
     for task, step in zip(timeline, steps):
         task["how"] = step.get("how") or ""
     return timeline
@@ -184,9 +191,12 @@ def schedule_steps(steps, deadline, start_date, busy_days=None,
 
 def build_timeline(tasks, deadline, start_date, busy_days=None,
                    buffer_days=DEFAULT_BUFFER_DAYS, per_day=DEFAULT_PER_DAY,
-                   front=0):
+                   front=0, room=None):
     """Return a list of {"date", "title", "done"} dicts, one per task,
     in the same order as `tasks`.
+
+    room, if given, is a function that says how many tasks fit on a given
+    day (see room_on). Otherwise every free day fits per_day tasks.
 
     The first `front` tasks take the earliest free slots, back to back
     (for things that wait on other people). The rest are spread evenly.
@@ -209,7 +219,8 @@ def build_timeline(tasks, deadline, start_date, busy_days=None,
         day += datetime.timedelta(days=1)
 
     # A "slot" is one task's worth of room on one day.
-    slots = [d for d in free_days for _ in range(per_day)]
+    room = room or (lambda day: per_day)
+    slots = [d for d in free_days for _ in range(room(d))]
     if len(tasks) > len(slots):
         raise NotEnoughTime(
             f"{len(tasks)} tasks but only {len(free_days)} free day(s) "
