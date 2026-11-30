@@ -91,6 +91,39 @@ def parse_busy(text):
             for n in range((end - start).days + 1)}
 
 
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def parse_weekdays(text):
+    """Turn 'tue,thu' into {1, 3} (Monday is 0, like Python's weekday()).
+    Raises ValueError for anything that isn't a weekday name."""
+    days = set()
+    for name in text.lower().replace(" ", "").split(","):
+        if name[:3] not in WEEKDAYS or not name:
+            raise ValueError(f"'{name}' isn't a weekday. Use mon, tue, ...")
+        days.add(WEEKDAYS.index(name[:3]))
+    return days
+
+
+def weekday_dates(weekdays, start, end):
+    """Every date from start to end that falls on one of the weekdays.
+    The scheduler already skips busy dates, so this turns 'every Tuesday'
+    into a set of busy dates it understands."""
+    return {start + datetime.timedelta(days=n)
+            for n in range((end - start).days + 1)
+            if (start + datetime.timedelta(days=n)).weekday() in weekdays}
+
+
+def full_days(day_load, max_per_day, per_day):
+    """Days that can't take this program's tasks without going over the
+    total cap across all programs. day_load counts tasks already planned
+    on each date (a dict of date -> count)."""
+    if not max_per_day:
+        return set()
+    return {day for day, count in day_load.items()
+            if count + per_day > max_per_day}
+
+
 MAX_AI_STEPS = 15
 FIRST_STEP = "Confirm the deadline and requirements on the official page"
 

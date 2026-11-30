@@ -70,6 +70,8 @@ python main.py status             # what's due today, what's next, what's overdu
 - `--simple` skips the AI breakdown and uses a basic template (free, works offline). If the AI call fails, `plan` falls back to this on its own.
 
 - `--busy 2026-12-07:2026-12-12` keeps those days free (finals, travel). Use it more than once for more ranges, or give one day like `--busy 2026-12-20`.
+- `--skip-weekdays tue,thu` never plans on those weekdays (your heaviest class days).
+- `--max-per-day 1` is the most application tasks on one day across **all** programs combined. The program with the earliest deadline gets first pick of the days.
 - `--buffer 3` finishes this many days before the real deadline (default 3).
 - `--per-day 1` is the most tasks per program on one day (default 1). If the tasks don't fit, the tool tells you instead of cramming them, and raising this is one way to make them fit.
 - `--redo` plans again (for example after adding busy days). `--only NAME` plans just one program.
