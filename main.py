@@ -12,6 +12,7 @@ except Python doesn't need the class. The line at the very bottom,
 
 import argparse  # Python's built-in tool for reading command-line arguments
 import datetime
+import re
 from pathlib import Path
 
 import storage
@@ -39,6 +40,25 @@ def deadline_warning(deadline):
     if days_left <= 14:
         return f"Only {days_left} days left."
     return None
+
+
+def _normalize(text):
+    """Lowercase, drop a leading "- " bullet, and squash spaces, so small
+    formatting differences don't count as a mismatch."""
+    text = re.sub(r"\s+", " ", str(text)).strip().lower()
+    return text.removeprefix("- ").strip(" .")
+
+
+def unverified_evidence(angle, profile_text):
+    """Code, not AI, checks that every profile line an angle relies on
+    really is in the profile. Returns the lines that aren't.
+
+    Claude is asked to copy them word for word. If one doesn't match,
+    either Claude paraphrased it or it made something up, and either way
+    the user should look before trusting it."""
+    profile = _normalize(profile_text)
+    return [line for line in angle.get("profile_evidence") or []
+            if _normalize(line) not in profile]
 
 
 def print_summary(number, total, s):
@@ -84,12 +104,66 @@ def review(summary):
                 print("That isn't a valid date. Use the format 2027-01-26.")
 
 
+def print_angles(app, result, profile_text):
+    """Show one program's proposed angles as numbered options.
+    Also records, on each angle, any evidence the code couldn't find."""
+    print("\n" + "=" * 60)
+    print(f"{app.get('name')}  (deadline: {app.get('deadline') or 'not found'})")
+    print("=" * 60)
+    questions = app.get("written_questions") or []
+    if questions:
+        print("Written questions:")
+        for question in questions:
+            print(f"  - {question}")
+    if result.get("question_note"):
+        print(f"({result['question_note']})")
+
+    for number, angle in enumerate(result["angles"], start=1):
+        angle["unverified_evidence"] = unverified_evidence(angle, profile_text)
+        print(f"\n  {number}. {angle.get('title')}")
+        print(f"     {angle.get('pitch')}")
+        for line in angle.get("profile_evidence") or []:
+            flag = ("  !! not found word for word in your profile, check it"
+                    if line in angle["unverified_evidence"] else "")
+            print(f"     from your profile: \"{line}\"{flag}")
+        if angle.get("fits_questions"):
+            print("     answers: " + "; ".join(angle["fits_questions"]))
+        for gap in angle.get("missing") or []:
+            print(f"     you'd add: {gap}")
+
+
+def pick_angle(angles):
+    """Human review point 2: pick an angle, write your own, or skip.
+    Returns the chosen angle (a dict), or None to skip for now."""
+    count = len(angles)
+    while True:
+        choice = input(f"\nPick an angle (1-{count}), w = write your own, "
+                       "s = skip for now: ").strip().lower()
+        if choice == "s":
+            return None
+        if choice == "w":
+            title = input("Short name for your angle: ").strip()
+            pitch = input("In a sentence or two, what will you write about? ")
+            if title:
+                return {"title": title, "pitch": pitch.strip(),
+                        "profile_evidence": [], "missing": [],
+                        "source": "me"}
+            print("Give it a name so you can recognize it later.")
+            continue
+        if choice.isdigit() and 1 <= int(choice) <= count:
+            chosen = angles[int(choice) - 1]
+            chosen["source"] = "ai"
+            return chosen
+        print(f"Type a number from 1 to {count}, w, or s.")
+
+
 # ---------- commands ----------
 
 def cmd_add(args):
     """Stage 1: summarize each program on the list.
     Stage 2: the user approves or rejects each one.
-    (Stages 3 to 5 come next.)"""
+    Stage 3 is its own command (`angles`), so you can take a break
+    between approving and choosing."""
     import ai  # imported here so `status` works even without an API key
 
     programs = [line.strip() for line in
@@ -124,6 +198,55 @@ def cmd_add(args):
         print(f"Saved to {path}")
 
     print(f"\nDone. {approved} of {len(programs)} approved.")
+    if approved:
+        print("Next: python main.py angles   (choose what to write about)")
+
+
+def cmd_angles(args):
+    """Stage 3: for each approved program, Claude proposes angles from
+    your profile and you pick one.
+
+    The profile is read fresh every time, so if you edit it, the next
+    run uses the new version. By default this only shows programs that
+    don't have an angle yet. Use --redo to choose again for all of them."""
+    import ai
+
+    profile = Path(args.profile).read_text(encoding="utf-8")
+    applications = storage.load_all()
+    if args.only:
+        applications = [a for a in applications
+                        if args.only.lower() in (a.get("name") or "").lower()]
+    todo = [a for a in applications
+            if a.get("status") != "rejected"
+            and (args.redo or not a.get("angle"))]
+    if not todo:
+        print("Nothing to do: every approved program already has an angle. "
+              "Use --redo to choose again.")
+        return
+
+    print(f"Proposing angles for {len(todo)} program(s).")
+    chosen_count = 0
+    for app in todo:
+        print(f"\nThinking about: {app.get('name')} ...")
+        try:
+            result = ai.propose_angles(app, profile)
+        except Exception as error:  # one bad call shouldn't stop the rest
+            print(f"Couldn't propose angles for {app.get('name')}: {error}")
+            continue
+
+        print_angles(app, result, profile)
+        angle = pick_angle(result["angles"])
+        if angle is None:
+            print("Skipped. Run `python main.py angles` again later.")
+            continue
+
+        app["angle"] = angle
+        app["status"] = "angle chosen"
+        storage.save_application(app)
+        chosen_count += 1
+        print(f"Saved: {angle['title']}")
+
+    print(f"\nDone. Chose an angle for {chosen_count} of {len(todo)}.")
 
 
 def cmd_status(args):
@@ -138,6 +261,8 @@ def cmd_status(args):
             if deadline else "no deadline"
         print(f"- {app['name']}: {app.get('deadline')} ({days}), "
               f"{app.get('fit')}, {app.get('status')}")
+        if app.get("angle"):
+            print(f"    angle: {app['angle'].get('title')}")
 
 
 def cmd_export(args):
@@ -159,6 +284,16 @@ def main():
     add.add_argument("--no-search", action="store_true",
                      help="skip web search (cheaper, but less accurate)")
     add.set_defaults(func=cmd_add)
+
+    angles = commands.add_parser(
+        "angles", help="choose what to write about for each approved program")
+    angles.add_argument("--profile", default=DEFAULT_PROFILE,
+                        help=f"your profile file (default: {DEFAULT_PROFILE})")
+    angles.add_argument("--redo", action="store_true",
+                        help="choose again, even for programs that have one")
+    angles.add_argument("--only", metavar="NAME",
+                        help="only programs whose name contains NAME")
+    angles.set_defaults(func=cmd_angles)
 
     status = commands.add_parser("status", help="what's saved and what's due")
     status.set_defaults(func=cmd_status)
