@@ -31,6 +31,14 @@ Your job:
 4. Say what is missing: details the student would have to add for the
    angle to work (a specific moment, a result, a name). These become
    [FILL IN] blanks later.
+5. Look for gaps between what the questions ask and what the profile
+   shows. If a question asks for something the profile doesn't support
+   (for example, motivation for a field the student never mentions), say
+   so plainly in "heads_up", and suggest an honest bridge the student
+   could check, such as choosing a project that uses skills or interests
+   the profile does show, or something the student would need to find out
+   or add to their profile. Never paper over a gap by inventing interest.
+   If there are no gaps, use an empty list.
 
 Rules:
 - Never invent anything about the student. If the profile doesn't say it,
@@ -49,6 +57,7 @@ shape:
 ```json
 {
   "question_note": "Which written questions these angles answer, or a note that none were found and which ones you assumed",
+  "heads_up": ["A gap between a question and the profile, plus an honest way to bridge it"],
   "angles": [
     {
       "title": "A short name for the angle, 3 to 8 words",

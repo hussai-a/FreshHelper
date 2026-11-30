@@ -56,6 +56,7 @@ your list of programs
 
 ```
 python main.py add my_list.txt    # Stages 1 and 2: summarize and approve
+python main.py details DRIVE form.txt   # fix what the search missed (see below)
 python main.py angles             # Stage 3: choose what to write about
 python main.py plan               # Stage 4: dated daily tasks for each program
 python main.py export             # Stage 4: write your timeline to a calendar file
@@ -72,6 +73,16 @@ python main.py status             # what's due today, what's next, what's overdu
 If a program has no confirmed deadline, `plan` never guesses one. It asks you for your own target date (or Enter to skip), saves it as `target_date`, and keeps it separate from the official deadline, so the calendar never shows it as a "DEADLINE".
 
 To get it into Google Calendar: Settings, then Import & export, then Import, and pick `output/freshhelper.ics`. Importing again after a new `plan` updates the same events instead of making copies.
+
+### When the search misses something
+
+Some applications hide their questions inside a form that web search can't read (for example, a Smartsheet or Google Form). If a summary is missing questions you can see on the real page:
+
+1. Open the application in your browser, press Ctrl+A, then Ctrl+C.
+2. Run `notepad form.txt`, paste, and save.
+3. Run `python main.py details <part of the name> form.txt`.
+
+Claude rebuilds the summary from your copy, you approve it, and then `python main.py angles --only <name>` proposes angles for the real questions. Stage 3 also warns you ("HEADS UP") when a question asks for something your profile doesn't show yet, like interest in a specific field.
 
 ## Project structure
 
