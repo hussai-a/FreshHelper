@@ -88,6 +88,22 @@ def summarize_program(program_line, profile_text, use_search=True,
     return _extract_json(_ask(prompt, use_search, client))
 
 
+def read_application_text(program, application_text, profile_text,
+                          client=None):
+    """Stage 1, by hand. When web search misses part of an application
+    (for example, questions inside a form it can't read), the user copies
+    the real page's text into a file and Claude rebuilds the summary from
+    it. Returns a summary dict in the same shape as summarize_program."""
+    prompt = _fill_prompt(
+        "details",
+        today=datetime.date.today().isoformat(),
+        summary=json.dumps(program, indent=2),
+        application_text=application_text,
+        profile=profile_text,
+    )
+    return _extract_json(_ask(prompt, use_search=False, client=client))
+
+
 # The parts of a saved application that Stage 3 needs. We leave out
 # things like the status and tasks, which don't help Claude pick a story.
 PROGRAM_FIELDS_FOR_ANGLES = ["name", "organization", "what_it_is",

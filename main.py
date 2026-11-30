@@ -117,6 +117,8 @@ def print_angles(app, result, profile_text):
             print(f"  - {question}")
     if result.get("question_note"):
         print(f"({result['question_note']})")
+    for warning in result.get("heads_up") or []:
+        print(f"\n  HEADS UP: {warning}")
 
     for number, angle in enumerate(result["angles"], start=1):
         angle["unverified_evidence"] = unverified_evidence(angle, profile_text)
@@ -202,6 +204,75 @@ def cmd_add(args):
         print("Next: python main.py angles   (choose what to write about)")
 
 
+# Fields that belong to you and your progress, not to the program.
+# Re-reading the application must never overwrite these.
+YOUR_FIELDS = ["id", "your_line", "status", "angle", "tasks",
+               "deadline_checked_by_user"]
+
+
+def find_application(name_part):
+    """Return the one saved application whose name contains name_part,
+    or None (after explaining why) if there are zero or several."""
+    matches = [a for a in storage.load_all()
+               if name_part.lower() in (a.get("name") or "").lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        print(f"No saved program has '{name_part}' in its name. "
+              "Run `python main.py status` to see the names.")
+    else:
+        print(f"'{name_part}' matches {len(matches)} programs. Be more specific:")
+        for app in matches:
+            print(f"  - {app.get('name')}")
+    return None
+
+
+def cmd_details(args):
+    """Fix what the web search missed. You open the real application,
+    copy all its text into a file, and Claude re-reads the program from
+    that text. You approve the new summary before anything is saved."""
+    import ai
+
+    app = find_application(args.name)
+    if app is None:
+        return
+    text = Path(args.text_file).read_text(encoding="utf-8")
+    if len(text.strip()) < 50:
+        print("That file looks almost empty. Copy the whole application "
+              "page (Ctrl+A, then Ctrl+C) and paste it into the file.")
+        return
+    profile = Path(args.profile).read_text(encoding="utf-8")
+
+    print(f"Reading the application text for {app.get('name')} ...")
+    try:
+        program_only = {k: v for k, v in app.items() if k not in YOUR_FIELDS}
+        updated = ai.read_application_text(program_only, text, profile)
+    except Exception as error:
+        print(f"Couldn't read it: {error}")
+        return
+
+    print_summary(1, 1, updated)
+    if review(updated) is None:
+        print("Kept the old version. Nothing changed.")
+        return
+
+    for key in YOUR_FIELDS:  # your progress always comes from the old file
+        updated.pop(key, None)
+        if key in app:
+            updated[key] = app[key]
+    updated["details_from_your_copy"] = True
+
+    old_questions = app.get("written_questions") or []
+    if app.get("angle") and updated.get("written_questions") != old_questions:
+        updated["angle"] = None
+        updated["status"] = "approved"
+        print("The written questions changed, so your old angle was cleared.")
+
+    path = storage.save_application(updated)
+    print(f"Saved to {path}")
+    print(f"Next: python main.py angles --only \"{args.name}\"")
+
+
 def cmd_angles(args):
     """Stage 3: for each approved program, Claude proposes angles from
     your profile and you pick one.
@@ -241,6 +312,7 @@ def cmd_angles(args):
             continue
 
         app["angle"] = angle
+        app["heads_up"] = result.get("heads_up") or []  # for the drafts later
         app["status"] = "angle chosen"
         storage.save_application(app)
         chosen_count += 1
@@ -284,6 +356,15 @@ def main():
     add.add_argument("--no-search", action="store_true",
                      help="skip web search (cheaper, but less accurate)")
     add.set_defaults(func=cmd_add)
+
+    details = commands.add_parser(
+        "details", help="fill in what the search missed, from the real page")
+    details.add_argument("name", help="part of the program's name, e.g. DRIVE")
+    details.add_argument("text_file",
+                         help="text file with the application page copied in")
+    details.add_argument("--profile", default=DEFAULT_PROFILE,
+                         help=f"your profile file (default: {DEFAULT_PROFILE})")
+    details.set_defaults(func=cmd_details)
 
     angles = commands.add_parser(
         "angles", help="choose what to write about for each approved program")
